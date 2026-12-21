@@ -4,12 +4,12 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
-import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -34,17 +34,34 @@ public final class LiveStreamMitigatorHud {
     private static final int COLOR_TEXT_CATCHING_UP = Color.parseColor("#FF8983");
     private static final int COLOR_BG_PILL = Color.parseColor("#99000000");
 
+    /**
+     * Minimum interval between fallback view-tree searches when time_bar_live_label is absent.
+     */
+    private static final long BADGE_SEARCH_COOLDOWN_MS = 3000L;
+
     private static WeakReference<ViewGroup> overlayContainerRef = new WeakReference<>(null);
     private static WeakReference<TextView> hudViewRef = new WeakReference<>(null);
     private static WeakReference<View> liveBadgeRef = new WeakReference<>(null);
     private static volatile boolean activeLiveHud = false;
     private static int cachedLiveLabelId = 0;
+    private static long lastBadgeSearchElapsedMs = 0L;
 
     private static final int[] overlayLoc = new int[2];
     private static final int[] badgeLoc = new int[2];
 
-    private static final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
-            LiveStreamMitigatorHud::repositionNextToLiveBadge;
+    /**
+     * Only fires when the player overlay itself changes size (e.g., portrait <-> fullscreen),
+     * not on unrelated window layouts such as live chat messages.
+     */
+    private static final View.OnLayoutChangeListener overlayResizeListener =
+            (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (!activeLiveHud) {
+                    return;
+                }
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    v.post(LiveStreamMitigatorHud::repositionNextToLiveBadge);
+                }
+            };
 
     /**
      * Injection point. Attached to YouTube's inset_overlay_view_layout FrameLayout.
@@ -89,9 +106,10 @@ public final class LiveStreamMitigatorHud {
             overlayContainerRef = new WeakReference<>(overlayContainer);
             hudViewRef = new WeakReference<>(pill);
             liveBadgeRef = new WeakReference<>(null);
+            lastBadgeSearchElapsedMs = 0L;
 
-            overlayContainer.getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
-            overlayContainer.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+            overlayContainer.removeOnLayoutChangeListener(overlayResizeListener);
+            overlayContainer.addOnLayoutChangeListener(overlayResizeListener);
 
             PlayerControlsVisibility.follow(pill, LiveStreamMitigatorHud::resolveVisibility);
         } catch (Throwable ex) {
@@ -113,8 +131,12 @@ public final class LiveStreamMitigatorHud {
         Utils.runOnMainThreadNowOrLater(() -> {
             TextView view = hudViewRef.get();
             if (view != null) {
-                view.setText(text);
-                view.setTextColor(color);
+                if (!text.equals(view.getText().toString())) {
+                    view.setText(text);
+                }
+                if (view.getCurrentTextColor() != color) {
+                    view.setTextColor(color);
+                }
                 repositionNextToLiveBadge();
             }
         });
@@ -132,6 +154,9 @@ public final class LiveStreamMitigatorHud {
 
     private static void repositionNextToLiveBadge() {
         try {
+            if (!activeLiveHud) {
+                return;
+            }
             ViewGroup overlay = overlayContainerRef.get();
             TextView pill = hudViewRef.get();
             if (overlay == null || pill == null || !overlay.isAttachedToWindow()) {
@@ -202,6 +227,12 @@ public final class LiveStreamMitigatorHud {
         if (cached != null && cached.isAttachedToWindow()) {
             return cached;
         }
+
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBadgeSearchElapsedMs < BADGE_SEARCH_COOLDOWN_MS) {
+            return null;
+        }
+        lastBadgeSearchElapsedMs = now;
 
         Context context = overlay.getContext();
         if (cachedLiveLabelId == 0) {
