@@ -1,3 +1,9 @@
+## [1.1.1](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.1.0...v1.1.1) (2026-12-21)
+
+### 🐛 Bug Fixes
+
+* Avoid unnecessary layout scans in HUD overlay ([8acc09d](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/commit/8acc09d08f04f57d215cc7956cc2879957a638e3))
+
 ## [1.1.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.0.0...v1.1.0) (2026-12-21)
 
 ### ✨ New Features
