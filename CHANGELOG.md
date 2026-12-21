@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.0.0...v1.1.0) (2026-12-21)
+
+### ✨ New Features
+
+* Position HUD pill next to YouTube Live badge ([a19f5cf](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/commit/a19f5cff9d0d0e71c87442dfc2a0d18a36dbb996))
+
 ## 1.0.0 (2026-12-21)
 
 ### ✨ New Features
