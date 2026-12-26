@@ -1,3 +1,9 @@
+## [1.2.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.1.1...v1.2.0) (2026-12-26)
+
+### ✨ New Features
+
+* Support Platypus/SABR buffer reading and vertical live streams ([a60229d](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/commit/a60229de4df27371e8585638f395a32eb3857f48))
+
 ## [1.1.1](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.1.0...v1.1.1) (2026-12-21)
 
 ### 🐛 Bug Fixes
