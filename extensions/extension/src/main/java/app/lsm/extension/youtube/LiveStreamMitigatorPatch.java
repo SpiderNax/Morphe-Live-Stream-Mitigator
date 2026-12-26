@@ -31,9 +31,15 @@ public final class LiveStreamMitigatorPatch {
     private static final float SPEED_EPSILON = 0.005f;
 
     /**
-     * Maximum age of a LoadControl buffer sample before treating it as stale.
+     * Maximum age of a buffer or duration sample before treating it as stale.
      */
     private static final long BUFFER_SAMPLE_MAX_AGE_MS = 4000L;
+
+    /**
+     * Prefer LoadControl buffer samples when ExoPlayer has reported within this window;
+     * otherwise fall back to VideoTimeEvent readahead (Platypus/SABR & vertical live).
+     */
+    private static final long LOAD_CONTROL_PRIORITY_MS = 1500L;
 
     /**
      * Backoff durations after buffering/stall or manual user seek.
@@ -58,6 +64,11 @@ public final class LiveStreamMitigatorPatch {
     // Written from ExoPlayer LoadControl thread, read on main thread.
     private static volatile long lastBufferedDurationUs = -1L;
     private static volatile long lastBufferedUpdateElapsedMs = 0L;
+    // Written from VideoTimeEvent.<init> (works on Platypus/SABR, ExoPlayer, and vertical live).
+    private static volatile long lastEventBufferedDurationUs = -1L;
+    private static volatile long lastEventBufferedUpdateElapsedMs = 0L;
+    private static volatile long lastEventDurationMs = -1L;
+    private static volatile long lastEventDurationUpdateElapsedMs = 0L;
     private static volatile float estimatedSegDurationSec = -1f;
     private static volatile long prevBufferedDurationUs = -1L;
     private static volatile float segJumpEmaSec = -1f;
@@ -100,8 +111,48 @@ public final class LiveStreamMitigatorPatch {
 
         // Estimate stream segment duration from positive buffer refill jumps
         // (e.g., ~1s ultra-low, ~2s low, ~5s normal latency classes).
-        if (prev >= 0 && bufferedDurationUs > prev) {
-            float jumpSec = (bufferedDurationUs - prev) / 1_000_000.0f;
+        updateSegmentDurationEstimate(prev, bufferedDurationUs);
+    }
+
+    /**
+     * Injection point. Called from VideoTimeEvent.<init> with currentPositionMs and
+     * bufferedPositionMs (the same Readahead value displayed in Stats for Nerds).
+     * Works on Platypus/SABR ([plat] / Local PoToken), ExoPlayer, and vertical live streams.
+     */
+    public static void onVideoTimeBuffered(long currentPositionMs, long bufferedPositionMs) {
+        if (currentPositionMs < 0L || bufferedPositionMs < currentPositionMs) {
+            return;
+        }
+        long readaheadMs = bufferedPositionMs - currentPositionMs;
+        long readaheadUs = readaheadMs * 1000L;
+        long now = SystemClock.elapsedRealtime();
+        long prevEventUs = lastEventBufferedDurationUs;
+        lastEventBufferedDurationUs = readaheadUs;
+        lastEventBufferedUpdateElapsedMs = now;
+
+        // If ExoPlayer LoadControl is not actively feeding samples (e.g. Platypus/SABR),
+        // estimate segment duration from VideoTimeEvent buffer jumps as well.
+        if (now - lastBufferedUpdateElapsedMs > LOAD_CONTROL_PRIORITY_MS) {
+            updateSegmentDurationEstimate(prevEventUs, readaheadUs);
+        }
+    }
+
+    /**
+     * Injection point. Called from VideoTimeEvent.<init> with currentPositionMs and
+     * durationMs (live edge / max seekable time), used as fallback when the regular
+     * seekbar's VideoInformation.getVideoLength() is 0 (e.g. vertical / Shorts live streams).
+     */
+    public static void onVideoTimeDuration(long currentPositionMs, long durationMs) {
+        if (durationMs <= 0L) {
+            return;
+        }
+        lastEventDurationMs = durationMs;
+        lastEventDurationUpdateElapsedMs = SystemClock.elapsedRealtime();
+    }
+
+    private static void updateSegmentDurationEstimate(long prevUs, long currentUs) {
+        if (prevUs >= 0 && currentUs > prevUs) {
+            float jumpSec = (currentUs - prevUs) / 1_000_000.0f;
             if (jumpSec >= 0.55f && jumpSec <= 8.0f) {
                 if (segJumpEmaSec < 0f) {
                     segJumpEmaSec = jumpSec;
@@ -168,7 +219,11 @@ public final class LiveStreamMitigatorPatch {
             }
 
             final long now = SystemClock.elapsedRealtime();
-            final long videoLengthMs = VideoInformation.getVideoLength();
+            long rawVideoLengthMs = VideoInformation.getVideoLength();
+            if (rawVideoLengthMs <= 0L) {
+                rawVideoLengthMs = getFreshEventDurationMs(now);
+            }
+            final long videoLengthMs = rawVideoLengthMs;
             final float liveLatencySec = videoLengthMs > 0 && playbackTimeMs >= 0
                     ? Math.max(0.0f, (videoLengthMs - playbackTimeMs) / 1000.0f)
                     : -1.0f;
@@ -275,22 +330,41 @@ public final class LiveStreamMitigatorPatch {
     }
 
     private static boolean isActiveLiveStream() {
-        if (VideoInformation.isShortsPlayerInFront() || VideoInformation.lastVideoIdIsShort()) {
+        if (!VideoInformation.isLiveStream()) {
             return false;
+        }
+        // Vertical live streams play inside the Shorts player (where PlayerType is NONE/HIDDEN).
+        if (VideoInformation.isShortsPlayerInFront()) {
+            return true;
         }
         PlayerType playerType = PlayerType.getCurrent();
-        if (playerType != null && playerType.isNoneOrHidden()) {
-            return false;
-        }
-        return VideoInformation.isLiveStream();
+        return playerType == null || !playerType.isNoneOrHidden();
     }
 
     private static float getFreshBufferHealthSec(long nowElapsedMs) {
-        long bufferedUs = lastBufferedDurationUs;
-        if (bufferedUs < 0 || nowElapsedMs - lastBufferedUpdateElapsedMs > BUFFER_SAMPLE_MAX_AGE_MS) {
-            return -1.0f;
+        long loadControlUs = lastBufferedDurationUs;
+        if (loadControlUs >= 0
+                && nowElapsedMs - lastBufferedUpdateElapsedMs <= LOAD_CONTROL_PRIORITY_MS) {
+            return loadControlUs / 1_000_000.0f;
         }
-        return bufferedUs / 1_000_000.0f;
+        long eventUs = lastEventBufferedDurationUs;
+        if (eventUs >= 0
+                && nowElapsedMs - lastEventBufferedUpdateElapsedMs <= BUFFER_SAMPLE_MAX_AGE_MS) {
+            return eventUs / 1_000_000.0f;
+        }
+        if (loadControlUs >= 0
+                && nowElapsedMs - lastBufferedUpdateElapsedMs <= BUFFER_SAMPLE_MAX_AGE_MS) {
+            return loadControlUs / 1_000_000.0f;
+        }
+        return -1.0f;
+    }
+
+    private static long getFreshEventDurationMs(long nowElapsedMs) {
+        long durationMs = lastEventDurationMs;
+        if (durationMs <= 0L || nowElapsedMs - lastEventDurationUpdateElapsedMs > BUFFER_SAMPLE_MAX_AGE_MS) {
+            return 0L;
+        }
+        return durationMs;
     }
 
     /**
@@ -387,6 +461,10 @@ public final class LiveStreamMitigatorPatch {
     private static void resetTrackingState() {
         lastBufferedDurationUs = -1L;
         lastBufferedUpdateElapsedMs = 0L;
+        lastEventBufferedDurationUs = -1L;
+        lastEventBufferedUpdateElapsedMs = 0L;
+        lastEventDurationMs = -1L;
+        lastEventDurationUpdateElapsedMs = 0L;
         prevBufferedDurationUs = -1L;
         segJumpEmaSec = -1f;
         segJumpSamples = 0;

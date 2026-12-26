@@ -51,6 +51,25 @@ internal object ShouldContinueLoadingFingerprint : Fingerprint(
 )
 
 /**
+ * YouTube LocalDirector.broadcastCurrentProgress — constructs VideoTimeEvent(
+ * currentPositionMs, ..., durationMs, bufferedPositionMs, ..., boolean, String).
+ * Fires for all player engines (ExoPlayer, Platypus/SABR, and Shorts vertical live).
+ */
+internal object PlayerControllerSetTimeReferenceFingerprint : Fingerprint(
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT_RANGE,
+            name = "<init>",
+            parameters = listOf("J", "J", "J", "J", "J", "J", "J", "Z", "Ljava/lang/String;")
+        ),
+        anyInstruction(
+            string("Media progress reported outside media playback: "),
+            string("Media progress reported outside media playback: %s") // 21.20+
+        )
+    )
+)
+
+/**
  * Media3 PlaybackParameters.toString() — exposes PlaybackParameters class and fields.
  */
 internal object PlaybackParametersToStringFingerprint : Fingerprint(

@@ -66,6 +66,17 @@ val liveStreamLatencyMitigatorPatch = patch(
             )
         }
 
+        // 3b. Observe VideoTimeEvent.<init>(currentPos, ..., durationMs, bufferedPos, ...)
+        //     for universal buffer health (Readahead) and duration on Platypus/SABR and
+        //     vertical (Shorts) live streams where ExoPlayer LoadControl is not used.
+        PlayerControllerSetTimeReferenceFingerprint.instructionMatches.first().getMethodCalled().addInstructions(
+            1,
+            """
+                invoke-static { p1, p2, p9, p10 }, $EXTENSION_PATCH_CLASS->onVideoTimeBuffered(JJ)V
+                invoke-static { p1, p2, p7, p8 }, $EXTENSION_PATCH_CLASS->onVideoTimeDuration(JJ)V
+            """
+        )
+
         // 4. Bridge ExoPlayerImpl.setPlaybackParameters for smooth catch-up (1.05x-16.0x)
         //    without mutating VideoInformation.getPlaybackSpeed().
         val playbackParametersType = PlaybackParametersToStringFingerprint.classDef.type

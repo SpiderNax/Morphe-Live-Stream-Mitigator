@@ -19,6 +19,7 @@ import java.util.Locale;
 import app.lsm.extension.youtube.LiveStreamMitigatorSettings.HudVisibility;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.shared.PlayerType;
 import app.morphe.extension.youtube.videoplayer.PlayerControlsVisibility;
 import app.morphe.extension.youtube.videoplayer.PlayerControlsVisibility.ButtonVisibility;
@@ -119,7 +120,7 @@ public final class LiveStreamMitigatorHud {
 
     static void update(float latencySec, float bufferSec, float speed, boolean catchingUp) {
         HudVisibility mode = LiveStreamMitigatorSettings.HUD_VISIBILITY.get();
-        if (mode == HudVisibility.OFF) {
+        if (mode == HudVisibility.OFF || VideoInformation.isShortsPlayerInFront()) {
             activeLiveHud = false;
             return;
         }
