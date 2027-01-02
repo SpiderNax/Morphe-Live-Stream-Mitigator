@@ -7,7 +7,7 @@ import app.morphe.patcher.patch.Compatibility
 internal object Constants {
     /**
      * Compatibility targets matching official MorpheApp/morphe-patches YouTube targets.
-     * Latest stable recommended version: 21.35.448.
+     * Latest stable recommended version: 21.40.166 (synced with Morphe v2.9.0).
      */
     val COMPATIBILITY_YOUTUBE = Compatibility(
         name = "YouTube",
@@ -22,19 +22,23 @@ internal object Constants {
         ),
         targets = listOf(
             AppTarget(
+                version = "21.51.370",
+                minSdk = 29,
+                isExperimental = true
+            ),
+            AppTarget(
+                version = "21.50.524",
+                minSdk = 29,
+                isExperimental = true
+            ),
+            AppTarget(
                 version = "21.49.128",
                 minSdk = 29,
                 isExperimental = true
             ),
             AppTarget(
-                version = "21.47.485",
-                minSdk = 29,
-                isExperimental = true
-            ),
-            AppTarget(
-                version = "21.46.524",
-                minSdk = 29,
-                isExperimental = true
+                version = "21.40.166",
+                minSdk = 29
             ),
             AppTarget(
                 version = "21.35.448",

@@ -1,0 +1,97 @@
+name: Sync Morphe YouTube Targets
+
+on:
+  schedule:
+    # Check daily at 08:00 UTC for new MorpheApp/morphe-patches releases.
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  packages: write
+  id-token: write
+  attestations: write
+
+jobs:
+  sync:
+    name: Check & Sync YouTube Targets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check upstream Morphe targets & fingerprints
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/sync_morphe_targets.py
+
+      - name: Open issue on upstream fingerprint conflict
+        if: steps.check.outputs.status == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          CHANGED_FPS: ${{ steps.check.outputs.changed_fingerprints }}
+        run: |
+          TITLE="Upstream Morphe fingerprint change detected (${UPSTREAM_TAG})"
+          EXISTING=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING" ]; then
+            gh issue create \
+              --title "$TITLE" \
+              --body "Auto-sync skipped updating YouTube targets for **MorpheApp/morphe-patches ${UPSTREAM_TAG}** because one or more mirrored upstream fingerprints/APIs changed:\n\n- \`${CHANGED_FPS}\`\n\nPlease inspect the upstream diff before bumping \`Constants.kt\`."
+          else
+            echo "Issue #${EXISTING} already exists for ${UPSTREAM_TAG}."
+          fi
+
+      - name: Setup Java
+        if: steps.check.outputs.status == 'updated'
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Node.js
+        if: steps.check.outputs.status == 'updated'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: Verify patch builds cleanly
+        if: steps.check.outputs.status == 'updated'
+        run: ./gradlew :patches:buildAndroid --no-daemon
+
+      - name: Commit & push target bump to main
+        if: steps.check.outputs.status == 'updated'
+        env:
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          REC_VER: ${{ steps.check.outputs.recommended_version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add patches/src/main/kotlin/app/lsm/patches/shared/Constants.kt .github/morphe-upstream-state.json
+          git commit -m "bump: Update supported YouTube versions to ${REC_VER} (Morphe ${UPSTREAM_TAG})"
+          git push origin main
+
+      - name: Install release dependencies
+        if: steps.check.outputs.status == 'updated'
+        run: npm install
+
+      # Because GITHUB_TOKEN pushes don't trigger release.yml, run semantic-release here.
+      - name: Publish bumped release
+        if: steps.check.outputs.status == 'updated'
+        uses: cycjimmy/semantic-release-action@v8
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
+
+      - name: Back merge main to dev
+        if: steps.check.outputs.status == 'updated'
+        run: |
+          git fetch origin main
+          git push origin origin/main:dev || true

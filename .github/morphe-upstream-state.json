@@ -1,0 +1,15 @@
+{
+    "last_verified_tag":  "v2.9.0",
+    "hashes":  {
+                   "ShouldContinueLoadingFingerprint":  "a6899e67ad2af24f523125a200cd7d5dab4bdfe0c5d582db8569274c6ca77e85",
+                   "PlayerControllerSetTimeReferenceFingerprint":  "c7793cc2d228e7d359bacd63750c57189e88b2bdd84e0a652d37a9af8cde4de6",
+                   "PlaybackParametersSetterFingerprint":  "a219659526d9b14794ee54405a33b98318b891e750206216bbd7818e86215c55",
+                   "ExoPlayerImplConstructorFingerprint":  "2fbeb663e25a5385e3a54be3666477becffed5ddb00c5999e7f0a835e794d9bc",
+                   "PlaybackParametersToStringFingerprint":  "4924a1203dc169ef9dbb08725778c7e4ce8b418a105be0dcf9ba7f96bd161238",
+                   "PlayerInitFingerprint":  "30a7b4e816579c348130edce934139d07516cdb1101bee24a07cf4075a07265c",
+                   "SeekFingerprint":  "0e7474b0b6a0233dc59bb11ee63a562f236c708d980375bbaaf727c8de7bb57c",
+                   "FormatStreamModelToStringFingerprint":  "0e95514fa6ed90f4d242e1ce77905c806b62359cd7bef2a9deaca005839d0545",
+                   "CurrentAudioVideoFormatToStringFingerprint":  "fe0efae7ddab2d3667591256bcb7a6b177278d3400e20326b2f771b97d6c2bd8",
+                   "AddOnApi.requiredMethods":  "df784bfe4c1b3cd7f91dba885556aab80d9869df93600019a1e1836302701283"
+               }
+}
