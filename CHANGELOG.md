@@ -1,3 +1,9 @@
+## [1.3.2](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.3.1...v1.3.2) (2027-01-02)
+
+### 🚀 Updated App Support
+
+* Update supported YouTube versions to 21.40.166 (Morphe v2.9.0) and add auto-sync workflow ([b6ad1d9](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/commit/b6ad1d9583d83f62e4feeb459be1564fea7ff5d5))
+
 ## [1.3.1](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.3.0...v1.3.1) (2027-01-02)
 
 ### 🐛 Bug Fixes
