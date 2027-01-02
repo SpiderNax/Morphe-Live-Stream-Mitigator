@@ -25,8 +25,13 @@ import app.morphe.extension.youtube.videoplayer.PlayerControlsVisibility;
 import app.morphe.extension.youtube.videoplayer.PlayerControlsVisibility.ButtonVisibility;
 
 /**
- * Lightweight, non-intrusive on-player HUD pill showing live latency, buffer health,
- * and effective playback speed, positioned directly next to YouTube's Live badge.
+ * Lightweight, non-intrusive on-player HUD pill showing:
+ * - On live streams: optional resolution/codec + live latency, buffer health, and playback speed,
+ *   positioned directly next to YouTube's Live badge.
+ * - On normal videos: optional resolution/codec (e.g. "720p60 VP9"),
+ *   positioned directly next to YouTube's time indicator.
+ * <p>
+ * Stays hidden until a valid anchor position is computed so it never flashes at top-left.
  */
 @SuppressWarnings("unused")
 public final class LiveStreamMitigatorHud {
@@ -36,31 +41,46 @@ public final class LiveStreamMitigatorHud {
     private static final int COLOR_BG_PILL = Color.parseColor("#99000000");
 
     /**
-     * Minimum interval between fallback view-tree searches when time_bar_live_label is absent.
+     * Minimum interval between fallback view-tree searches when anchor view is absent.
      */
-    private static final long BADGE_SEARCH_COOLDOWN_MS = 3000L;
+    private static final long ANCHOR_SEARCH_COOLDOWN_MS = 2000L;
+
+    private static final String[] LIVE_ANCHOR_IDS = {
+            "time_bar_live_label",
+            "time_bar_total_time",
+            "time_bar_current_time"
+    };
+
+    private static final String[] VOD_ANCHOR_IDS = {
+            "time_bar_total_time",
+            "time_bar_current_time",
+            "time_bar_time_view"
+    };
 
     private static WeakReference<ViewGroup> overlayContainerRef = new WeakReference<>(null);
     private static WeakReference<TextView> hudViewRef = new WeakReference<>(null);
-    private static WeakReference<View> liveBadgeRef = new WeakReference<>(null);
-    private static volatile boolean activeLiveHud = false;
-    private static int cachedLiveLabelId = 0;
-    private static long lastBadgeSearchElapsedMs = 0L;
+    private static WeakReference<View> anchorViewRef = new WeakReference<>(null);
+    private static volatile boolean activeHud = false;
+    private static volatile boolean currentHudIsLive = false;
+    private static volatile boolean hasValidAnchor = false;
+    private static long lastAnchorSearchElapsedMs = 0L;
 
     private static final int[] overlayLoc = new int[2];
-    private static final int[] badgeLoc = new int[2];
+    private static final int[] anchorLoc = new int[2];
 
     /**
-     * Only fires when the player overlay itself changes size (e.g., portrait <-> fullscreen),
-     * not on unrelated window layouts such as live chat messages.
+     * Fires when the player overlay changes size (e.g., portrait <-> fullscreen) or while
+     * waiting for the first valid anchor position so the pill appears directly in place.
      */
-    private static final View.OnLayoutChangeListener overlayResizeListener =
+    private static final View.OnLayoutChangeListener overlayLayoutListener =
             (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                if (!activeLiveHud) {
+                if (!activeHud) {
                     return;
                 }
-                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
-                    v.post(LiveStreamMitigatorHud::repositionNextToLiveBadge);
+                boolean resized = (right - left) != (oldRight - oldLeft)
+                        || (bottom - top) != (oldBottom - oldTop);
+                if (resized || !hasValidAnchor) {
+                    v.post(LiveStreamMitigatorHud::repositionNextToAnchor);
                 }
             };
 
@@ -98,19 +118,17 @@ public final class LiveStreamMitigatorHud {
                     Gravity.TOP | Gravity.START
             );
             pill.setLayoutParams(params);
-            // Initial fallback position before time_bar_live_label lays out.
-            pill.setTranslationX(dp(context, 12));
-            pill.setTranslationY(dp(context, 12));
             pill.setVisibility(View.GONE);
 
             overlayContainer.addView(pill);
             overlayContainerRef = new WeakReference<>(overlayContainer);
             hudViewRef = new WeakReference<>(pill);
-            liveBadgeRef = new WeakReference<>(null);
-            lastBadgeSearchElapsedMs = 0L;
+            anchorViewRef = new WeakReference<>(null);
+            hasValidAnchor = false;
+            lastAnchorSearchElapsedMs = 0L;
 
-            overlayContainer.removeOnLayoutChangeListener(overlayResizeListener);
-            overlayContainer.addOnLayoutChangeListener(overlayResizeListener);
+            overlayContainer.removeOnLayoutChangeListener(overlayLayoutListener);
+            overlayContainer.addOnLayoutChangeListener(overlayLayoutListener);
 
             PlayerControlsVisibility.follow(pill, LiveStreamMitigatorHud::resolveVisibility);
         } catch (Throwable ex) {
@@ -118,17 +136,54 @@ public final class LiveStreamMitigatorHud {
         }
     }
 
-    static void update(float latencySec, float bufferSec, float speed, boolean catchingUp) {
+    static void updateLive(
+            String formatLabel,
+            float latencySec,
+            float bufferSec,
+            float speed,
+            boolean catchingUp
+    ) {
         HudVisibility mode = LiveStreamMitigatorSettings.HUD_VISIBILITY.get();
         if (mode == HudVisibility.OFF || VideoInformation.isShortsPlayerInFront()) {
-            activeLiveHud = false;
+            hide();
             return;
         }
 
-        activeLiveHud = true;
-        final String text = formatHudText(latencySec, bufferSec, speed);
-        final int color = catchingUp ? COLOR_TEXT_CATCHING_UP : COLOR_TEXT_NORMAL;
+        if (!currentHudIsLive) {
+            currentHudIsLive = true;
+            anchorViewRef = new WeakReference<>(null);
+            hasValidAnchor = false;
+            lastAnchorSearchElapsedMs = 0L;
+        }
 
+        activeHud = true;
+        final String text = formatLiveHudText(formatLabel, latencySec, bufferSec, speed);
+        final int color = catchingUp ? COLOR_TEXT_CATCHING_UP : COLOR_TEXT_NORMAL;
+        applyHudUpdate(text, color);
+    }
+
+    static void updateVodFormat(String formatLabel) {
+        HudVisibility mode = LiveStreamMitigatorSettings.HUD_VISIBILITY.get();
+        if (mode == HudVisibility.OFF
+                || formatLabel == null
+                || formatLabel.isEmpty()
+                || VideoInformation.isShortsPlayerInFront()) {
+            hide();
+            return;
+        }
+
+        if (currentHudIsLive) {
+            currentHudIsLive = false;
+            anchorViewRef = new WeakReference<>(null);
+            hasValidAnchor = false;
+            lastAnchorSearchElapsedMs = 0L;
+        }
+
+        activeHud = true;
+        applyHudUpdate(formatLabel, COLOR_TEXT_NORMAL);
+    }
+
+    private static void applyHudUpdate(String text, int color) {
         Utils.runOnMainThreadNowOrLater(() -> {
             TextView view = hudViewRef.get();
             if (view != null) {
@@ -138,13 +193,16 @@ public final class LiveStreamMitigatorHud {
                 if (view.getCurrentTextColor() != color) {
                     view.setTextColor(color);
                 }
-                repositionNextToLiveBadge();
+                repositionNextToAnchor();
             }
         });
     }
 
     static void hide() {
-        activeLiveHud = false;
+        activeHud = false;
+        hasValidAnchor = false;
+        anchorViewRef = new WeakReference<>(null);
+        lastAnchorSearchElapsedMs = 0L;
         Utils.runOnMainThreadNowOrLater(() -> {
             TextView view = hudViewRef.get();
             if (view != null && view.getVisibility() != View.GONE) {
@@ -153,9 +211,9 @@ public final class LiveStreamMitigatorHud {
         });
     }
 
-    private static void repositionNextToLiveBadge() {
+    private static void repositionNextToAnchor() {
         try {
-            if (!activeLiveHud) {
+            if (!activeHud) {
                 return;
             }
             ViewGroup overlay = overlayContainerRef.get();
@@ -164,40 +222,46 @@ public final class LiveStreamMitigatorHud {
                 return;
             }
 
-            View liveBadge = findLiveBadge(overlay);
-            if (liveBadge == null || !liveBadge.isAttachedToWindow()
-                    || liveBadge.getWidth() <= 0 || liveBadge.getHeight() <= 0) {
+            View anchor = findAnchorView(overlay, currentHudIsLive);
+            if (anchor == null || !anchor.isAttachedToWindow()
+                    || anchor.getWidth() <= 0 || anchor.getHeight() <= 0) {
                 return;
             }
 
-            // Skip updating while the live badge is hidden/off-screen (e.g. controls hidden
-            // in ALWAYS mode) so the pill stays anchored at the last valid badge coordinates.
-            if (liveBadge.getVisibility() != View.VISIBLE) {
+            // Skip updating while the anchor is hidden/off-screen (e.g. controls hidden
+            // in ALWAYS mode) so the pill stays anchored at the last valid coordinates.
+            if (anchor.getVisibility() != View.VISIBLE) {
                 return;
             }
 
             overlay.getLocationInWindow(overlayLoc);
-            liveBadge.getLocationInWindow(badgeLoc);
+            anchor.getLocationInWindow(anchorLoc);
 
-            int badgeLeft = badgeLoc[0] - overlayLoc[0];
-            int badgeTop = badgeLoc[1] - overlayLoc[1];
-            int badgeWidth = liveBadge.getWidth();
-            int badgeHeight = liveBadge.getHeight();
+            int anchorLeft = anchorLoc[0] - overlayLoc[0];
+            int anchorTop = anchorLoc[1] - overlayLoc[1];
+            int anchorWidth = anchor.getWidth();
+            int anchorHeight = anchor.getHeight();
 
-            // Ignore bogus zeroed coordinates when the badge has not been positioned yet.
-            if (badgeLeft == 0 && badgeTop == 0) {
+            // Ignore bogus zeroed coordinates when the anchor has not been positioned yet.
+            if (anchorLeft == 0 && anchorTop == 0) {
                 return;
             }
 
             int pillWidth = pill.getWidth();
-            int pillHeight = pill.getHeight() > 0 ? pill.getHeight() : badgeHeight;
-            int gap = dp(overlay.getContext(), 6);
+            int pillHeight = pill.getHeight();
+            if (pillWidth <= 0 || pillHeight <= 0) {
+                int spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+                pill.measure(spec, spec);
+                pillWidth = pill.getMeasuredWidth();
+                pillHeight = pill.getMeasuredHeight() > 0 ? pill.getMeasuredHeight() : anchorHeight;
+            }
 
+            int gap = dp(overlay.getContext(), 6);
             boolean isRtl = overlay.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float targetX = isRtl
-                    ? (badgeLeft - pillWidth - gap)
-                    : (badgeLeft + badgeWidth + gap);
-            float targetY = badgeTop + (badgeHeight - pillHeight) / 2.0f;
+                    ? (anchorLeft - pillWidth - gap)
+                    : (anchorLeft + anchorWidth + gap);
+            float targetY = anchorTop + (anchorHeight - pillHeight) / 2.0f;
 
             // Clamp inside overlay bounds so the pill never clips off-screen.
             int overlayWidth = overlay.getWidth();
@@ -218,61 +282,79 @@ public final class LiveStreamMitigatorHud {
             if (Math.abs(pill.getTranslationY() - targetY) > 0.5f) {
                 pill.setTranslationY(targetY);
             }
+
+            if (!hasValidAnchor) {
+                hasValidAnchor = true;
+                ButtonVisibility visibility = resolveVisibility();
+                if (visibility != ButtonVisibility.DISABLED && pill.getVisibility() != View.VISIBLE) {
+                    pill.setVisibility(View.VISIBLE);
+                }
+            }
         } catch (Throwable ex) {
-            Logger.printException(() -> "repositionNextToLiveBadge failed", ex);
+            Logger.printException(() -> "repositionNextToAnchor failed", ex);
         }
     }
 
-    private static View findLiveBadge(ViewGroup overlay) {
-        View cached = liveBadgeRef.get();
-        if (cached != null && cached.isAttachedToWindow()) {
+    private static View findAnchorView(ViewGroup overlay, boolean isLive) {
+        View cached = anchorViewRef.get();
+        if (cached != null && cached.isAttachedToWindow() && cached.getVisibility() == View.VISIBLE) {
             return cached;
         }
 
         long now = SystemClock.elapsedRealtime();
-        if (now - lastBadgeSearchElapsedMs < BADGE_SEARCH_COOLDOWN_MS) {
-            return null;
+        if (now - lastAnchorSearchElapsedMs < ANCHOR_SEARCH_COOLDOWN_MS) {
+            return cached != null && cached.isAttachedToWindow() ? cached : null;
         }
-        lastBadgeSearchElapsedMs = now;
+        lastAnchorSearchElapsedMs = now;
 
         Context context = overlay.getContext();
-        if (cachedLiveLabelId == 0) {
-            cachedLiveLabelId = context.getResources().getIdentifier(
-                    "time_bar_live_label", "id", context.getPackageName());
-        }
-        if (cachedLiveLabelId == 0) {
-            return null;
-        }
+        String[] candidateNames = isLive ? LIVE_ANCHOR_IDS : VOD_ANCHOR_IDS;
+        View firstAttached = null;
 
-        // Search inside overlay first, then walk up parent player containers.
-        View found = overlay.findViewById(cachedLiveLabelId);
-        if (found == null) {
-            ViewParent parent = overlay.getParent();
-            int depth = 0;
-            while (parent instanceof View && depth < 6) {
-                found = ((View) parent).findViewById(cachedLiveLabelId);
-                if (found != null) {
-                    break;
+        for (String name : candidateNames) {
+            int resId = context.getResources().getIdentifier(name, "id", context.getPackageName());
+            if (resId == 0) {
+                continue;
+            }
+            View found = findViewInHierarchy(overlay, resId);
+            if (found != null && found.isAttachedToWindow()) {
+                if (found.getVisibility() == View.VISIBLE && found.getWidth() > 0) {
+                    anchorViewRef = new WeakReference<>(found);
+                    return found;
                 }
-                parent = parent.getParent();
-                depth++;
-            }
-        }
-        if (found == null) {
-            View root = overlay.getRootView();
-            if (root != null) {
-                found = root.findViewById(cachedLiveLabelId);
+                if (firstAttached == null) {
+                    firstAttached = found;
+                }
             }
         }
 
-        if (found != null) {
-            liveBadgeRef = new WeakReference<>(found);
+        if (firstAttached != null) {
+            anchorViewRef = new WeakReference<>(firstAttached);
         }
-        return found;
+        return firstAttached;
+    }
+
+    private static View findViewInHierarchy(ViewGroup overlay, int resId) {
+        View found = overlay.findViewById(resId);
+        if (found != null) {
+            return found;
+        }
+        ViewParent parent = overlay.getParent();
+        int depth = 0;
+        while (parent instanceof View && depth < 6) {
+            found = ((View) parent).findViewById(resId);
+            if (found != null) {
+                return found;
+            }
+            parent = parent.getParent();
+            depth++;
+        }
+        View root = overlay.getRootView();
+        return root != null ? root.findViewById(resId) : null;
     }
 
     private static ButtonVisibility resolveVisibility() {
-        if (!activeLiveHud) {
+        if (!activeHud || !hasValidAnchor) {
             return ButtonVisibility.DISABLED;
         }
         PlayerType playerType = PlayerType.getCurrent();
@@ -289,7 +371,12 @@ public final class LiveStreamMitigatorHud {
         return ButtonVisibility.DISABLED;
     }
 
-    private static String formatHudText(float latencySec, float bufferSec, float speed) {
+    private static String formatLiveHudText(
+            String formatLabel,
+            float latencySec,
+            float bufferSec,
+            float speed
+    ) {
         String latStr = latencySec >= 0f
                 ? String.format(Locale.US, "%.1fs", latencySec)
                 : "--";
@@ -297,7 +384,11 @@ public final class LiveStreamMitigatorHud {
                 ? String.format(Locale.US, "%.1fs", bufferSec)
                 : "--";
         String spdStr = String.format(Locale.US, "%.2fx", speed);
-        return latStr + " · BUF " + bufStr + " · " + spdStr;
+        String metrics = latStr + " · BUF " + bufStr + " · " + spdStr;
+        if (formatLabel != null && !formatLabel.isEmpty()) {
+            return formatLabel + " · " + metrics;
+        }
+        return metrics;
     }
 
     private static int dp(Context context, int value) {

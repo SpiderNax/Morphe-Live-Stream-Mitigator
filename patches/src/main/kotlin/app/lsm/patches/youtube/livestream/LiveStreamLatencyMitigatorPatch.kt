@@ -11,6 +11,7 @@ import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.xml.XmlElement
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_ADDON_CLASS =
     "Lapp/lsm/extension/youtube/LiveStreamMitigatorAddOn;"
@@ -122,7 +123,18 @@ val liveStreamLatencyMitigatorPatch = patch(
             )
         }
 
-        // 7. Add localized strings, arrays, and Morphe add-on preferences XML.
+        // 7. Observe active video FormatStreamModel (resolution, FPS, codec) for live & normal streams.
+        CurrentAudioVideoFormatConstructorFingerprint.matchAll().forEach { match ->
+            val videoFormatIndex = match.instructionMatches.first().index
+            val videoFormatRegister =
+                match.method.getInstruction<TwoRegisterInstruction>(videoFormatIndex).registerA
+            match.method.addInstruction(
+                videoFormatIndex + 1,
+                "invoke-static { v$videoFormatRegister }, $EXTENSION_PATCH_CLASS->onCurrentVideoFormat(Ljava/lang/Object;)V"
+            )
+        }
+
+        // 8. Add localized strings, arrays, and Morphe add-on preferences XML.
         addStringResources()
         addArrayResources()
         addMorpheAddOnPreferences()
@@ -150,7 +162,9 @@ private fun addStringResources() {
         "lsm_hud_visibility_title" to "On-player HUD overlay",
         "lsm_hud_visibility_off" to "Off",
         "lsm_hud_visibility_with_controls" to "With player controls",
-        "lsm_hud_visibility_always" to "Always"
+        "lsm_hud_visibility_always" to "Always",
+        "lsm_hud_show_video_format_title" to "Show resolution & codec in HUD",
+        "lsm_hud_show_video_format_summary" to "Display active resolution, FPS, and codec (e.g. 720p60 VP9) on both live streams and normal videos."
     )
 
     resourceXml("res/values/strings.xml").use { xml ->
@@ -261,6 +275,11 @@ private fun addMorpheAddOnPreferences() {
                     titleKey = "lsm_hud_visibility_title",
                     entriesKey = "lsm_hud_visibility_entries",
                     entryValuesKey = "lsm_hud_visibility_entry_values"
+                )
+                appendSwitchPref(
+                    "lsm_hud_show_video_format",
+                    "lsm_hud_show_video_format_title",
+                    "lsm_hud_show_video_format_summary"
                 )
             }
         }

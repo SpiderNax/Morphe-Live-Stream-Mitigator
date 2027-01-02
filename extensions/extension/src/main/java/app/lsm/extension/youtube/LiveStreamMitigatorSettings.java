@@ -83,6 +83,23 @@ public final class LiveStreamMitigatorSettings {
     public static final EnumSetting<HudVisibility> HUD_VISIBILITY =
             new EnumSetting<>("lsm_hud_visibility", HudVisibility.WITH_PLAYER_CONTROLS);
 
+    public static final BooleanSetting HUD_SHOW_VIDEO_FORMAT =
+            new BooleanSetting(
+                    "lsm_hud_show_video_format",
+                    TRUE,
+                    new Setting.Availability() {
+                        @Override
+                        public boolean isAvailable() {
+                            return HUD_VISIBILITY.get() != HudVisibility.OFF;
+                        }
+
+                        @Override
+                        public List<Setting<?>> getParentSettings() {
+                            return Arrays.asList(HUD_VISIBILITY);
+                        }
+                    }
+            );
+
     /**
      * Injection point / eager initializer so all Setting objects register with Morphe's
      * Setting registry before the settings screen is opened.

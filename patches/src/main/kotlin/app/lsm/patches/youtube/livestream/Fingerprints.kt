@@ -158,3 +158,54 @@ internal object ControlsOverlayFingerprint : Fingerprint(
         checkCast("Landroid/widget/FrameLayout;", MatchAfterWithin(20))
     )
 )
+
+/**
+ * YouTube FormatStreamModel.toString() — exposes FormatStreamModel class type.
+ */
+internal object FormatStreamModelToStringFingerprint : Fingerprint(
+    name = "toString",
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string(" isDefaultAudioTrack="),
+        string(" audioTrackId="),
+        string(" audioTrackDisplayName="),
+        string(" width="),
+        string(" height="),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this",
+            type = "L"
+        ),
+        string("FormatStream(itag="),
+        string(" mimeType=")
+    )
+)
+
+/**
+ * YouTube FormatStreamChangeEvent.toString() — exposes the active format change event class.
+ */
+internal object CurrentAudioVideoFormatToStringFingerprint : Fingerprint(
+    name = "toString",
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Ljava/lang/String;",
+    parameters = listOf(),
+    strings = listOf("currentVideoFormat=")
+)
+
+/**
+ * Constructor of FormatStreamChangeEvent — the first FormatStreamModel field set is the
+ * active video format (works for live streams and normal VODs on both Platypus and ExoPlayer).
+ */
+internal object CurrentAudioVideoFormatConstructorFingerprint : Fingerprint(
+    classFingerprint = CurrentAudioVideoFormatToStringFingerprint,
+    name = "<init>",
+    returnType = "V",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this",
+            type = { FormatStreamModelToStringFingerprint.originalClassDef.type }
+        )
+    )
+)

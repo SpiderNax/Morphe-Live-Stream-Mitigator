@@ -74,6 +74,10 @@ public final class LiveStreamMitigatorPatch {
     private static volatile float segJumpEmaSec = -1f;
     private static volatile int segJumpSamples = 0;
 
+    // Written from FormatStreamChangeEvent.<init> when video format changes.
+    private static volatile String currentVideoFormatLabel = "";
+    private static volatile long lastFormatUpdateElapsedMs = 0L;
+
     // Main thread state.
     private static String currentVideoId = "";
     private static VideoState currentVideoState = null;
@@ -168,6 +172,33 @@ public final class LiveStreamMitigatorPatch {
     }
 
     /**
+     * Injection point. Called when FormatStreamChangeEvent sets the active video FormatStreamModel.
+     * Parses resolution, FPS, and codec (e.g. "720p60 VP9") for both live streams and normal videos.
+     */
+    public static void onCurrentVideoFormat(Object formatStream) {
+        if (formatStream == null) {
+            return;
+        }
+        try {
+            String formatted = parseVideoFormatLabel(formatStream.toString());
+            if (formatted.isEmpty()) {
+                return;
+            }
+            currentVideoFormatLabel = formatted;
+            lastFormatUpdateElapsedMs = SystemClock.elapsedRealtime();
+
+            // Immediately refresh VOD HUD when format changes on normal videos.
+            if (!VideoInformation.isLiveStream() && isActiveRegularWatchPlayer()) {
+                if (LiveStreamMitigatorSettings.HUD_SHOW_VIDEO_FORMAT.get()) {
+                    LiveStreamMitigatorHud.updateVodFormat(formatted);
+                }
+            }
+        } catch (Throwable ex) {
+            Logger.printException(() -> "onCurrentVideoFormat failure", ex);
+        }
+    }
+
+    /**
      * Injection point. Called when LocalDirector.seekTo(long, SeekSource) is invoked.
      */
     public static void onVideoSeek(long targetPositionMs) {
@@ -184,6 +215,8 @@ public final class LiveStreamMitigatorPatch {
 
     static void onNewVideoStarted() {
         resetCatchUpSpeedIfNeeded();
+        currentVideoFormatLabel = "";
+        lastFormatUpdateElapsedMs = 0L;
         resetTrackingState();
         LiveStreamMitigatorHud.hide();
     }
@@ -214,9 +247,19 @@ public final class LiveStreamMitigatorPatch {
         try {
             if (!isActiveLiveStream()) {
                 resetCatchUpSpeedIfNeeded();
-                LiveStreamMitigatorHud.hide();
+                if (isActiveRegularWatchPlayer()
+                        && LiveStreamMitigatorSettings.HUD_SHOW_VIDEO_FORMAT.get()
+                        && !currentVideoFormatLabel.isEmpty()) {
+                    LiveStreamMitigatorHud.updateVodFormat(currentVideoFormatLabel);
+                } else {
+                    LiveStreamMitigatorHud.hide();
+                }
                 return;
             }
+
+            final String formatLabel = LiveStreamMitigatorSettings.HUD_SHOW_VIDEO_FORMAT.get()
+                    ? currentVideoFormatLabel
+                    : "";
 
             final long now = SystemClock.elapsedRealtime();
             long rawVideoLengthMs = VideoInformation.getVideoLength();
@@ -234,7 +277,7 @@ public final class LiveStreamMitigatorPatch {
             VideoState state = currentVideoState != null ? currentVideoState : VideoState.getCurrent();
             if (state != null && state != VideoState.PLAYING) {
                 resetCatchUpSpeedIfNeeded();
-                LiveStreamMitigatorHud.update(liveLatencySec, bufferHealthSec, userSpeed, false);
+                LiveStreamMitigatorHud.updateLive(formatLabel, liveLatencySec, bufferHealthSec, userSpeed, false);
                 return;
             }
 
@@ -242,7 +285,7 @@ public final class LiveStreamMitigatorPatch {
             if (Math.abs(userSpeed - NORMAL_SPEED) > SPEED_EPSILON) {
                 mitigating = false;
                 appliedSpeed = userSpeed;
-                LiveStreamMitigatorHud.update(liveLatencySec, bufferHealthSec, userSpeed, false);
+                LiveStreamMitigatorHud.updateLive(formatLabel, liveLatencySec, bufferHealthSec, userSpeed, false);
                 return;
             }
 
@@ -258,14 +301,14 @@ public final class LiveStreamMitigatorPatch {
             if (stallTickCount >= STALL_TICKS_THRESHOLD || lowBuffer) {
                 backoffUntilElapsedMs = Math.max(backoffUntilElapsedMs, now + BUFFERING_BACKOFF_MS);
                 resetCatchUpSpeedIfNeeded();
-                LiveStreamMitigatorHud.update(liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
+                LiveStreamMitigatorHud.updateLive(formatLabel, liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
                 return;
             }
 
             // Master enable toggle.
             if (!LiveStreamMitigatorSettings.ENABLED.get()) {
                 resetCatchUpSpeedIfNeeded();
-                LiveStreamMitigatorHud.update(liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
+                LiveStreamMitigatorHud.updateLive(formatLabel, liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
                 return;
             }
 
@@ -279,7 +322,7 @@ public final class LiveStreamMitigatorPatch {
                 resetCatchUpSpeedIfNeeded();
                 if (VideoInformation.seekTo(videoLengthMs)) {
                     Logger.printDebug(() -> "Skipped to live edge (delay=" + liveLatencySec + "s)");
-                    LiveStreamMitigatorHud.update(0.0f, bufferHealthSec, NORMAL_SPEED, false);
+                    LiveStreamMitigatorHud.updateLive(formatLabel, 0.0f, bufferHealthSec, NORMAL_SPEED, false);
                     return;
                 }
                 suppressNextSeekBackoff = false;
@@ -288,7 +331,7 @@ public final class LiveStreamMitigatorPatch {
             // Backoff cooldown (after manual seek or buffering).
             if (now < backoffUntilElapsedMs) {
                 resetCatchUpSpeedIfNeeded();
-                LiveStreamMitigatorHud.update(liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
+                LiveStreamMitigatorHud.updateLive(formatLabel, liveLatencySec, bufferHealthSec, NORMAL_SPEED, false);
                 return;
             }
 
@@ -318,7 +361,8 @@ public final class LiveStreamMitigatorPatch {
             }
 
             applyPlaybackSpeed(targetSpeed);
-            LiveStreamMitigatorHud.update(
+            LiveStreamMitigatorHud.updateLive(
+                    formatLabel,
                     liveLatencySec,
                     bufferHealthSec,
                     appliedSpeed,
@@ -339,6 +383,116 @@ public final class LiveStreamMitigatorPatch {
         }
         PlayerType playerType = PlayerType.getCurrent();
         return playerType == null || !playerType.isNoneOrHidden();
+    }
+
+    private static boolean isActiveRegularWatchPlayer() {
+        if (VideoInformation.isShortsPlayerInFront()) {
+            return false;
+        }
+        PlayerType playerType = PlayerType.getCurrent();
+        return playerType != null && playerType.isMaximizedOrFullscreen();
+    }
+
+    /**
+     * Parses YouTube's FormatStreamModel.toString() into a compact badge such as "720p60 VP9".
+     */
+    private static String parseVideoFormatLabel(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int width = extractIntField(raw, "width=");
+        int height = extractIntField(raw, "height=");
+        int resolution = (width > 0 && height > 0) ? Math.min(width, height) : Math.max(width, height);
+        int itag = extractIntField(raw, "itag=");
+        int fps = extractIntField(raw, "fps=");
+        if (fps <= 0 && isHighFrameRateItag(itag)) {
+            fps = 60;
+        }
+        String codec = extractCodecName(raw);
+
+        StringBuilder sb = new StringBuilder();
+        if (resolution > 0) {
+            sb.append(resolution).append('p');
+            if (fps > 30) {
+                sb.append(fps);
+            }
+        }
+        if (!codec.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(codec);
+        }
+        return sb.toString();
+    }
+
+    private static int extractIntField(String text, String key) {
+        int idx = text.indexOf(key);
+        if (idx < 0) {
+            return -1;
+        }
+        int start = idx + key.length();
+        int end = start;
+        int len = text.length();
+        while (end < len) {
+            char c = text.charAt(end);
+            if (c >= '0' && c <= '9') {
+                end++;
+            } else {
+                break;
+            }
+        }
+        if (end == start) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(text.substring(start, end));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private static String extractCodecName(String text) {
+        int mimeIdx = text.indexOf("mimeType=");
+        String search = mimeIdx >= 0 ? text.substring(mimeIdx) : text;
+        String lower = search.toLowerCase(java.util.Locale.US);
+        if (lower.contains("av01")) return "AV1";
+        if (lower.contains("vp9") || lower.contains("vp09")) return "VP9";
+        if (lower.contains("vp8")) return "VP8";
+        if (lower.contains("avc1") || lower.contains("avc3") || lower.contains("h264")) return "H264";
+        if (lower.contains("hev1") || lower.contains("hvc1") || lower.contains("hevc")) return "HEVC";
+        return "";
+    }
+
+    private static boolean isHighFrameRateItag(int itag) {
+        switch (itag) {
+            // H.264 60fps
+            case 298:
+            case 299:
+            // VP9 60fps & HDR 60fps
+            case 302:
+            case 303:
+            case 308:
+            case 315:
+            case 334:
+            case 335:
+            case 336:
+            case 337:
+            // AV1 60fps & HDR 60fps
+            case 398:
+            case 399:
+            case 400:
+            case 401:
+            case 571:
+            case 698:
+            case 699:
+            case 700:
+            case 701:
+            case 702:
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static float getFreshBufferHealthSec(long nowElapsedMs) {
@@ -465,6 +619,9 @@ public final class LiveStreamMitigatorPatch {
         lastEventBufferedUpdateElapsedMs = 0L;
         lastEventDurationMs = -1L;
         lastEventDurationUpdateElapsedMs = 0L;
+        if (SystemClock.elapsedRealtime() - lastFormatUpdateElapsedMs > 3000L) {
+            currentVideoFormatLabel = "";
+        }
         prevBufferedDurationUs = -1L;
         segJumpEmaSec = -1f;
         segJumpSamples = 0;
