@@ -31,7 +31,7 @@ Click the button below, or manually add this repository URL to Morphe Manager al
 ## Patches list
 
 <!-- PATCHES_START -->
-> **[v1.2.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/releases/tag/v1.2.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.3.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/releases/tag/v1.3.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|

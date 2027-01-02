@@ -1,3 +1,9 @@
+## [1.3.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.2.0...v1.3.0) (2027-01-02)
+
+### ✨ New Features
+
+* Show video resolution and codec in HUD and fix initial HUD jump ([94b6f59](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/commit/94b6f5948904f59f80d26f743f7421e7795fde4e))
+
 ## [1.2.0](https://github.com/SpiderNax/Morphe-Live-Stream-Mitigator/compare/v1.1.1...v1.2.0) (2026-12-26)
 
 ### ✨ New Features
