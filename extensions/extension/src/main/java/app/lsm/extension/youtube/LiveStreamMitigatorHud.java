@@ -99,12 +99,12 @@ public final class LiveStreamMitigatorHud {
             pill.setFocusable(false);
             pill.setSingleLine(true);
             pill.setGravity(Gravity.CENTER_VERTICAL);
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             pill.setTextColor(COLOR_TEXT_NORMAL);
 
-            int padH = dp(context, 8);
-            int padV = dp(context, 4);
+            int padH = dp(context, 7);
+            int padV = dp(context, 3);
             pill.setPadding(padH, padV, padH, padV);
 
             GradientDrawable bg = new GradientDrawable();
@@ -234,13 +234,18 @@ public final class LiveStreamMitigatorHud {
                 return;
             }
 
+            // YouTube wraps time_bar_live_label / time_bar_total_time inside a rounded pill
+            // container whose visual edge extends past the inner TextView bounds. Expand to that
+            // compact wrapper when present so our pill never overlaps the rounded edge.
+            View visualAnchor = resolveVisualPillBounds(anchor, overlay.getContext());
+
             overlay.getLocationInWindow(overlayLoc);
-            anchor.getLocationInWindow(anchorLoc);
+            visualAnchor.getLocationInWindow(anchorLoc);
 
             int anchorLeft = anchorLoc[0] - overlayLoc[0];
             int anchorTop = anchorLoc[1] - overlayLoc[1];
-            int anchorWidth = anchor.getWidth();
-            int anchorHeight = anchor.getHeight();
+            int anchorWidth = visualAnchor.getWidth();
+            int anchorHeight = visualAnchor.getHeight();
 
             // Ignore bogus zeroed coordinates when the anchor has not been positioned yet.
             if (anchorLeft == 0 && anchorTop == 0) {
@@ -256,7 +261,10 @@ public final class LiveStreamMitigatorHud {
                 pillHeight = pill.getMeasuredHeight() > 0 ? pill.getMeasuredHeight() : anchorHeight;
             }
 
-            int gap = dp(overlay.getContext(), 6);
+            // Use a larger gap when falling back to inner TextView bounds so it clears the pill edge.
+            int gap = (visualAnchor != anchor)
+                    ? dp(overlay.getContext(), 10)
+                    : dp(overlay.getContext(), 16);
             boolean isRtl = overlay.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float targetX = isRtl
                     ? (anchorLeft - pillWidth - gap)
@@ -351,6 +359,34 @@ public final class LiveStreamMitigatorHud {
         }
         View root = overlay.getRootView();
         return root != null ? root.findViewById(resId) : null;
+    }
+
+    /**
+     * Walks up at most 2 levels from the anchor TextView to find YouTube's compact rounded pill
+     * container (if present) so we position after its visible background edge rather than inside it.
+     */
+    private static View resolveVisualPillBounds(View anchor, Context context) {
+        int maxExtraWidth = dp(context, 48);
+        int maxExtraHeight = dp(context, 24);
+        View best = anchor;
+        ViewParent parent = anchor.getParent();
+        int depth = 0;
+        while (parent instanceof View && depth < 2) {
+            View parentView = (View) parent;
+            int pw = parentView.getWidth();
+            int ph = parentView.getHeight();
+            if (pw > best.getWidth()
+                    && pw <= anchor.getWidth() + maxExtraWidth
+                    && ph > 0
+                    && ph <= anchor.getHeight() + maxExtraHeight) {
+                best = parentView;
+            } else if (pw > anchor.getWidth() + maxExtraWidth) {
+                break;
+            }
+            parent = parent.getParent();
+            depth++;
+        }
+        return best;
     }
 
     private static ButtonVisibility resolveVisibility() {
